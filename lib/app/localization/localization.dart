@@ -733,6 +733,21 @@ class Localization {
       "input_the_amout": "Input the transaction amount in the field below",
       "import_token": "Import Token",
       "contract_address": "Contract address",
+      "bridge_sol_usdc": "Receive from Solana USDC",
+      "bridge_ethereum": "Ethereum mainnet",
+      "bridge_avalanche": "Avalanche C-Chain",
+      "bridge_review":
+          "Receive ___1__ on ___2__. Copy the address below. Verify it on Bitpont before signing with your Solana wallet.",
+      "bridge_example":
+          "Check a public example for 100 USDC on Bitpont. No account address or balance is sent.",
+      "bridge_check": "Compare 100 USDC",
+      "bridge_checking": "Checking quotes…",
+      "bridge_expired": "Quotes expired. Check again for current estimates.",
+      "bridge_unavailable": "No current estimates. Try again later.",
+      "bridge_minimum": "Quoted minimums for 100 USDC. Coverage may be partial.",
+      "bridge_costs":
+          "deBridge quotes include a 0.40% Bitpont fee. Other fees vary. Review gas and the final minimum before signing.",
+      "bridge_review_market": "Review routes on Bitpont",
       "import_erc20_token": "Import ERC-20 token",
       "import_trc20_token": "Import TRC-20 token",
       "import_erc20_desc":

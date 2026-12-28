@@ -1,0 +1,169 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:on_chain_wallet/future/wallet/network/ethereum/account/pages/bridge_estimate.dart';
+import 'package:on_chain_wallet/future/wallet/network/ethereum/account/pages/receive_bridge.dart';
+
+const asset = BridgeAsset.avalancheUsdt;
+
+Map<String, dynamic> route(String provider, String minimum) => {
+      'provider': provider,
+      'minOutAmount': minimum,
+      'outAmount': '99900000',
+      'executable': false,
+      'appFeeBps': 40,
+      'expiresAt': DateTime.now().millisecondsSinceEpoch + 30000
+    };
+
+http.Response response(http.Request request, {bool wrongChain = false}) {
+  final echo = jsonDecode(request.body);
+  echo['inputToken']['isVerified'] = true;
+  echo['outputToken']['isVerified'] = true;
+  if (wrongChain) echo['outputToken']['chainId'] = 'evm:1';
+  return http.Response(
+      jsonEncode({
+        'request': echo,
+        'routes': [
+          route('debridge', '99123456'),
+          route('relay', '99500000'),
+          route('relay', '99900000')..['expiresAt'] = 0,
+          route('mayan', '100000000'),
+          route('relay', '42')..['executable'] = true,
+          route('debridge', '42')..['appFeeBps'] = 50,
+          route('mayan', '42')..['additionalSourceFee'] = {'amount': '123'},
+          route('unknown', '99900000')
+        ]
+      }),
+      200);
+}
+
+void main() {
+  test('Only the built-in mainnet and exact six-decimal token match', () {
+    BridgeAsset? match(
+            {String chain = '43114',
+            String contract = '0x9702230A8EA53601F5CD2DC00FDBC13D4DF4A8C7',
+            int decimals = 6,
+            bool mainnet = true}) =>
+        BridgeAsset.match(
+            chain: chain,
+            contract: contract,
+            symbol: 'USDT',
+            decimals: decimals,
+            builtInMainnet: mainnet);
+    expect(match(), asset);
+    expect(match(chain: '1'), isNull);
+    expect(match(mainnet: false), isNull);
+    expect(match(decimals: 18), isNull);
+    expect(
+        match(contract: '0xc7198437980c041c805a1edcba50c1ce5db95118'), isNull); // USDT.e
+    expect(asset.reviewUrl, 'https://www.bitpont.com/bridge/solana/usdc/avalanche/usdt/');
+    for (final token in BridgeAsset.values) {
+      expect(
+          BridgeAsset.match(
+              chain: token.chain,
+              contract: token.contract,
+              symbol: token.symbol,
+              decimals: 6,
+              builtInMainnet: true),
+          token);
+    }
+  });
+
+  test('Reject a response for a different destination', () async {
+    final client = MockClient((request) async => response(request, wrongChain: true));
+    await expectLater(fetchMinimums(client, asset), throwsFormatException);
+  });
+
+  test('Public example excludes account data and ranks only valid minimums', () async {
+    final client = MockClient((request) async {
+      expect(request.url.toString(), 'https://www.bitpont.com/api/bridge/quote');
+      expect(request.followRedirects, isFalse);
+      expect(jsonDecode(request.body), {
+        'inputToken': {
+          'chainId': 'solana:mainnet',
+          'address': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+          'symbol': 'USDC',
+          'decimals': 6,
+          'isNative': false
+        },
+        'outputToken': asset.destination,
+        'amount': '100000000',
+        'slippageBps': 50
+      });
+      return response(request);
+    });
+    final quotes = await fetchMinimums(client, asset);
+    expect(quotes.map((q) => q.name), ['Relay', 'deBridge']);
+    expect(formatMinimum(quotes.last.minimum), '99.123456');
+  });
+
+  testWidgets('No automatic request or launch. Estimates expire and refresh fails closed',
+      (tester) async {
+    int requests = 0, opens = 0;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: ReceiveBridgeView(
+                    asset: asset,
+                    recipient: '0x1111111111111111111111111111111111111111',
+                    openMarket: () {
+                      opens++;
+                    },
+                    createClient: () => MockClient((r) async =>
+                        ++requests == 1 ? response(r) : http.Response('', 503)))))));
+    await tester.tap(find.text('Receive from Solana USDC'));
+    await tester.pumpAndSettle();
+    expect(requests, 0);
+    expect(find.byType(SelectableText), findsOneWidget);
+    await tester.tap(find.text('Compare 100 USDC'));
+    await tester.pumpAndSettle();
+    expect(requests, 1);
+    expect(find.text('99.500000 USDT'), findsOneWidget);
+    expect(opens, 0);
+    await tester.pump(const Duration(seconds: 31));
+    expect(find.textContaining('99.500000'), findsNothing);
+    expect(find.textContaining('expired'), findsOneWidget);
+    await tester.tap(find.text('Compare 100 USDC'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No current estimates'), findsOneWidget);
+    await tester.ensureVisible(find.text('Review routes on Bitpont'));
+    await tester.tap(find.text('Review routes on Bitpont'));
+    expect(opens, 1);
+  });
+
+  testWidgets('Collapsing discards a pending quote', (tester) async {
+    final pending = Completer<http.Response>();
+    late http.Request request;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: ReceiveBridgeView(
+                    asset: asset,
+                    recipient: '0x1111111111111111111111111111111111111111',
+                    openMarket: () {
+                      fail('unexpected launch');
+                    },
+                    createClient: () => MockClient((r) {
+                          request = r;
+                          return pending.future;
+                        }))))));
+    final title = find.text('Receive from Solana USDC');
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Compare 100 USDC'));
+    await tester.pumpAndSettle();
+    expect(find.text('Checking quotes…'), findsOneWidget);
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    pending.complete(response(request));
+    await tester.pumpAndSettle();
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('99.500000'), findsNothing);
+    expect(find.text('Compare 100 USDC'), findsOneWidget);
+  });
+}
