@@ -176,7 +176,7 @@ class _TokenDetailsView<T extends TokenCore> extends StatelessWidget {
             key: ValueKey((address.address, asset)),
             asset: asset,
             recipient: address.address,
-            openMarket: () => context.appContext.platformUtls.lunchUri(asset.reviewUrl),
+            openMarket: (source) => context.appContext.platformUtls.lunchUri(asset.reviewUrl(source)),
           ),
       ],
     );

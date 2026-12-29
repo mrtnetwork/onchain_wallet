@@ -66,9 +66,9 @@ void main() {
     expect(match(chain: '1'), isNull);
     expect(match(mainnet: false), isNull);
     expect(match(decimals: 18), isNull);
-    expect(
-        match(contract: '0xc7198437980c041c805a1edcba50c1ce5db95118'), isNull); // USDT.e
-    expect(BridgeAsset.values.map((token) => token.reviewUrl), [
+    expect(match(contract: '0xc7198437980c041c805a1edcba50c1ce5db95118'),
+        isNull); // USDT.e
+    expect(BridgeAsset.values.map((token) => token.reviewUrl(BridgeInput.usdc)), [
       'https://www.bitpont.com/bridge/solana/usdc/avalanche/usdt/#bridgeTicket',
       'https://www.bitpont.com/bridge/solana/usdc/ethereum/usdt/#bridgeTicket',
       'https://www.bitpont.com/bridge/solana/usdc/ethereum/pyusd/#bridgeTicket',
@@ -114,7 +114,8 @@ void main() {
     expect(formatMinimum(quotes.last.minimum), '99.123456');
   });
 
-  testWidgets('No automatic request or launch. Estimates expire and refresh fails closed',
+  testWidgets(
+      'No automatic request or launch. Estimates expire and refresh fails closed',
       (tester) async {
     int requests = 0, opens = 0;
     await tester.pumpWidget(MaterialApp(
@@ -123,7 +124,7 @@ void main() {
                 child: ReceiveBridgeView(
                     asset: asset,
                     recipient: '0x1111111111111111111111111111111111111111',
-                    openMarket: () {
+                    openMarket: (_) {
                       opens++;
                     },
                     createClient: () => MockClient((r) async =>
@@ -157,7 +158,7 @@ void main() {
                 child: ReceiveBridgeView(
                     asset: asset,
                     recipient: '0x1111111111111111111111111111111111111111',
-                    openMarket: () {
+                    openMarket: (_) {
                       fail('unexpected launch');
                     },
                     createClient: () => MockClient((r) {
@@ -182,10 +183,11 @@ void main() {
 
   test('Reject an unoffered size before contacting the service', () async {
     final client = MockClient((_) async => fail('unexpected request'));
-    await expectLater(fetchMinimums(client, asset, usdc: 101), throwsArgumentError);
+    await expectLater(fetchMinimums(client, asset, size: 101), throwsArgumentError);
   });
 
-  test('Skip malformed or conflicting fees without dropping the other offers', () async {
+  test('Skip malformed or conflicting fees without dropping the other offers',
+      () async {
     final client = MockClient((r) async {
       final result = jsonDecode(response(r).body);
       result['routes'] = [
@@ -209,7 +211,7 @@ void main() {
       result['request']['amount'] = '100000000';
       return http.Response(jsonEncode(result), 200);
     });
-    await expectLater(fetchMinimums(client, asset, usdc: 2500), throwsFormatException);
+    await expectLater(fetchMinimums(client, asset, size: 2500), throwsFormatException);
   });
 
   testWidgets('Each public amount is opt-in. Show output and minimum separately',
@@ -221,7 +223,7 @@ void main() {
                 child: ReceiveBridgeView(
                     asset: BridgeAsset.ethereumPyusd,
                     recipient: 'sample',
-                    openMarket: () => fail('unexpected open'),
+                    openMarket: (_) => fail('unexpected open'),
                     createClient: () => MockClient((r) async {
                           sent.add(jsonDecode(r.body)['amount']);
                           final result = jsonDecode(response(r).body);
@@ -279,7 +281,7 @@ void main() {
                 child: ReceiveBridgeView(
                     asset: asset,
                     recipient: 'sample',
-                    openMarket: () => fail('unexpected launch'),
+                    openMarket: (_) => fail('unexpected launch'),
                     createClient: () => MockClient((r) {
                           calls++;
                           request = r;
@@ -367,7 +369,7 @@ void main() {
             }),
             200);
       });
-      final quotes = await fetchMinimums(client, receive, usdc: pair.key);
+      final quotes = await fetchMinimums(client, receive, size: pair.key);
       expect(quotes.single.minimum, 99000000);
       expect(quotes.single.includedFee, pair.key * 4000);
     }
@@ -381,8 +383,8 @@ void main() {
       echo['outputToken']['isVerified'] = true;
       return http.Response(jsonEncode({'request': echo, 'routes': []}), 200);
     });
-    await expectLater(
-        fetchMinimums(client, BridgeAsset.solanaUsdc, usdc: 500), throwsFormatException);
+    await expectLater(fetchMinimums(client, BridgeAsset.solanaUsdc, size: 500),
+        throwsFormatException);
   });
 
   testWidgets('Solana recipients get an opt-in BNB comparison and a local address',
@@ -395,7 +397,7 @@ void main() {
                 child: ReceiveBridgeView(
                     asset: BridgeAsset.solanaUsdc,
                     recipient: 'wallet-only',
-                    openMarket: () => opened++,
+                    openMarket: (_) => opened++,
                     createClient: () => MockClient((request) async {
                           calls++;
                           expect(request.body, isNot(contains('wallet-only')));
@@ -420,5 +422,105 @@ void main() {
     await tester.ensureVisible(find.text('Review routes on Bitpont'));
     await tester.tap(find.text('Review routes on Bitpont'));
     expect(opened, 1);
+  });
+
+  test('Only native Solana USDC can receive a Binance-Peg USDT quote', () async {
+    const tether = BridgeInput.usdt;
+    const receive = BridgeAsset.solanaUsdc;
+    expect(receive.reviewUrl(tether),
+        'https://www.bitpont.com/bridge/evm-56/usdt/solana/usdc/#bridgeTicket');
+    for (final destination in BridgeAsset.values.where((token) => !token.fromBnb)) {
+      expect(() => destination.reviewUrl(tether), throwsArgumentError);
+      await expectLater(
+          fetchMinimums(MockClient((_) => fail('unexpected request')), destination,
+              input: tether),
+          throwsArgumentError);
+    }
+    for (final patch in [
+      {'symbol': 'USDC'},
+      {'address': '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d'},
+      {'decimals': 6},
+    ]) {
+      final client = MockClient((req) async {
+        final echo = jsonDecode(req.body);
+        echo['inputToken'] = {...echo['inputToken'], 'isVerified': true, ...patch};
+        echo['outputToken']['isVerified'] = true;
+        return http.Response(jsonEncode({'request': echo, 'routes': []}), 200);
+      });
+      await expectLater(
+          fetchMinimums(client, receive, input: tether), throwsFormatException);
+    }
+  });
+
+  testWidgets(
+      'Switching sources invalidates pending and displayed quotes and changes the review form',
+      (tester) async {
+    final pending = Completer<http.Response>();
+    final sent = <http.Request>[];
+    final opened = <String>[];
+    const receive = BridgeAsset.solanaUsdc;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: ReceiveBridgeView(
+      asset: receive,
+      recipient: 'local-only',
+      openMarket: (source) => opened.add(receive.reviewUrl(source)),
+      createClient: () => MockClient((request) async {
+        sent.add(request);
+        if (sent.length == 1) return pending.future;
+        final echo = jsonDecode(request.body);
+        echo['inputToken']['isVerified'] = true;
+        echo['outputToken']['isVerified'] = true;
+        final offer = route('debridge', '993000000')..['outAmount'] = '993000000';
+        offer['affiliateFee']['chainId'] = 'evm:56';
+        offer['affiliateFee']['expectedBaseUnits'] = '4000000000000000000';
+        return http.Response(
+            jsonEncode({
+              'request': echo,
+              'routes': [offer]
+            }),
+            200);
+      }),
+    )))));
+    Future<void> tap(String label) async {
+      final target = find.text(label);
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap('Receive from BNB Smart Chain');
+    await tap('1000');
+    await tap('Compare 1000 USDC');
+    await tap('USDT');
+    expect(sent, hasLength(1));
+    pending.complete(response(sent.first));
+    await tester.pumpAndSettle();
+    expect(find.text('Relay'), findsNothing);
+    await tap('Compare 1000 USDT');
+    expect(sent, hasLength(2));
+    expect(sent.last.body, isNot(contains('local-only')));
+    final request = jsonDecode(sent.last.body);
+    expect(request['inputToken'], {
+      'chainId': 'evm:56',
+      'address': '0x55d398326f99059ff775485246999027b3197955',
+      'symbol': 'USDT',
+      'decimals': 18,
+      'isNative': false
+    });
+    expect(request['amount'], '1000000000000000000000');
+    expect(request['outputToken'], receive.destination);
+    expect(find.text('4.00 USDT'), findsOneWidget);
+    expect(find.text('993.000000 USDC'), findsNWidgets(2));
+    await tap('Review routes on Bitpont');
+    await tap('USDC');
+    expect(find.text('4.00 USDT'), findsNothing);
+    expect(find.text('deBridge'), findsNothing);
+    await tap('Review routes on Bitpont');
+    expect(opened,
+        [receive.reviewUrl(BridgeInput.usdt), receive.reviewUrl(BridgeInput.usdc)]);
+    expect(sent, hasLength(2));
   });
 }

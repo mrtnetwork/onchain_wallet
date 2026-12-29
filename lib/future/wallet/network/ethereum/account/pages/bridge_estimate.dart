@@ -2,6 +2,14 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+enum BridgeInput {
+  usdc('USDC'),
+  usdt('USDT');
+
+  const BridgeInput(this.symbol);
+  final String symbol;
+}
+
 // Pin both chain and issuer. USDT.e and similarly named imports are different assets.
 // https://tether.to/en/supported-protocols/
 // https://docs.paxos.com/guides/stablecoin/pyusd/mainnet
@@ -19,12 +27,24 @@ enum BridgeAsset {
   final String contract;
 
   bool get fromBnb => this == solanaUsdc;
-  Map<String, Object> get source => fromBnb ? _binancePegUsdc : _usdc;
+  Map<String, Object> sourceFor(BridgeInput input) {
+    if (input == BridgeInput.usdt) {
+      if (!fromBnb) throw ArgumentError.value(input, 'input');
+      return _binancePegUsdt;
+    }
+    return fromBnb ? _binancePegUsdc : _usdc;
+  }
+
   List<int> get examples => fromBnb ? const [500, 1000, 2500] : bridgeExamples;
 
-  String get reviewUrl => fromBnb
-      ? 'https://www.bitpont.com/bridge/evm-56/usdc/solana/usdc/#bridgeTicket'
-      : 'https://www.bitpont.com/bridge/solana/usdc/$slug/${symbol.toLowerCase()}/#bridgeTicket';
+  String reviewUrl(BridgeInput input) {
+    sourceFor(input);
+    if (fromBnb) {
+      final sourceSlug = input.symbol.toLowerCase();
+      return 'https://www.bitpont.com/bridge/evm-56/$sourceSlug/solana/usdc/#bridgeTicket';
+    }
+    return 'https://www.bitpont.com/bridge/solana/usdc/$slug/${symbol.toLowerCase()}/#bridgeTicket';
+  }
 
   static BridgeAsset? match(
       {required String chain,
@@ -55,6 +75,13 @@ const _binancePegUsdc = {
   'chainId': 'evm:56',
   'address': '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d',
   'symbol': 'USDC',
+  'decimals': 18,
+  'isNative': false
+};
+const _binancePegUsdt = {
+  'chainId': 'evm:56',
+  'address': '0x55d398326f99059ff775485246999027b3197955',
+  'symbol': 'USDT',
   'decimals': 18,
   'isNative': false
 };
@@ -106,22 +133,23 @@ bool _matches(dynamic token, Map<String, Object> expected) =>
 
 // Use public sample sizes only. No account data or transaction.
 Future<List<BridgeEstimate>> fetchMinimums(http.Client client, BridgeAsset asset,
-    {int? usdc}) async {
-  usdc ??= asset.examples.first;
-  if (!asset.examples.contains(usdc)) throw ArgumentError.value(usdc, 'usdc');
-  final source = asset.source;
-  // Binance-Peg USDC uses 18 decimals. Never round through a double or int64.
+    {int? size, BridgeInput input = BridgeInput.usdc}) async {
+  size ??= asset.examples.first;
+  if (!asset.examples.contains(size)) throw ArgumentError.value(size, 'size');
+  final source = asset.sourceFor(input);
+  // Both Binance-Peg tokens use 18 decimals. Never round through a double or int64.
   final scale = BigInt.from(10).pow(source['decimals'] as int);
-  final amount = (BigInt.from(usdc) * scale).toString();
-  final request = http.Request('POST', Uri.https('www.bitpont.com', '/api/bridge/quote'))
-    ..followRedirects = false
-    ..headers['Content-Type'] = 'application/json'
-    ..body = jsonEncode({
-      'inputToken': source,
-      'outputToken': asset.destination,
-      'amount': amount,
-      'slippageBps': 50
-    });
+  final amount = (BigInt.from(size) * scale).toString();
+  final request =
+      http.Request('POST', Uri.https('www.bitpont.com', '/api/bridge/quote'))
+        ..followRedirects = false
+        ..headers['Content-Type'] = 'application/json'
+        ..body = jsonEncode({
+          'inputToken': source,
+          'outputToken': asset.destination,
+          'amount': amount,
+          'slippageBps': 50
+        });
   final response = await client.send(request);
   if (response.statusCode != 200) throw const FormatException();
   final result = jsonDecode(await response.stream.bytesToString());
@@ -151,7 +179,7 @@ Future<List<BridgeEstimate>> fetchMinimums(http.Client client, BridgeAsset asset
         minimum == null ||
         output == null ||
         minimum > output ||
-        output > usdc * 1100000) {
+        output > size * 1100000) {
       continue;
     }
     int? includedFee;
@@ -164,10 +192,10 @@ Future<List<BridgeEstimate>> fetchMinimums(http.Client client, BridgeAsset asset
           fee['chainId'] != source['chainId'] ||
           fee['bps'] != 40 ||
           fee['expectedBaseUnits'] !=
-              (BigInt.from(usdc) * scale ~/ BigInt.from(250)).toString()) {
+              (BigInt.from(size) * scale ~/ BigInt.from(250)).toString()) {
         continue;
       }
-      includedFee = usdc * 4000;
+      includedFee = size * 4000;
     }
     final eta = route['etaSeconds'];
     estimates.add((
