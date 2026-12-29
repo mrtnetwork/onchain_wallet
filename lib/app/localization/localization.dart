@@ -733,6 +733,30 @@ class Localization {
       "input_the_amout": "Input the transaction amount in the field below",
       "import_token": "Import Token",
       "contract_address": "Contract address",
+      "bridge_bnb_usdc": "Receive from BNB Smart Chain",
+      "bridge_bnb_review":
+          "Bridge Binance-Peg ___1__ to USDC on Solana mainnet. Keep BNB for gas. Copy your Solana wallet address below. Verify it on Bitpont before signing on BNB Smart Chain.",
+      "bridge_sol_usdc": "Receive from Solana USDC",
+      "bridge_ethereum": "Ethereum mainnet",
+      "bridge_avalanche": "Avalanche C-Chain",
+      "bridge_review":
+          "Receive ___1__ on ___2__. Copy the address below. Verify it on Bitpont before signing with your Solana wallet.",
+      "bridge_example":
+          "Choose a sample size. Bitpont receives the pair and amount only when you compare. No address or balance is sent.",
+      "bridge_check": "Compare ___1__ ___2__",
+      "bridge_checking": "Checking quotes…",
+      "bridge_expired": "Quotes expired. Check again for current estimates.",
+      "bridge_unavailable": "No current estimates. Try again later.",
+      "bridge_minimum": "Minimum",
+      "bridge_estimate": "Estimate",
+      "bridge_gas": "Est. gas",
+      "bridge_unknown": "Unknown",
+      "bridge_included": "Fee included",
+      "bridge_eta": "About ___1__ s",
+      "bridge_sort": "Highest minimum first for ___1__ ___2__. Coverage may be partial. Gas is separate.",
+      "bridge_costs":
+          "deBridge includes a 0.40% Bitpont fee. Other fees vary. Check the final minimum, gas and delivery time before signing.",
+      "bridge_review_market": "Review routes on Bitpont",
       "import_erc20_token": "Import ERC-20 token",
       "import_trc20_token": "Import TRC-20 token",
       "import_erc20_desc":

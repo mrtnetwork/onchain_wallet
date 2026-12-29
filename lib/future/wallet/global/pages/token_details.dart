@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:on_chain_wallet/app/core.dart';
 import 'package:on_chain_wallet/future/router/page_router.dart';
 import 'package:on_chain_wallet/future/wallet/global/global.dart';
+import 'package:on_chain_wallet/future/wallet/network/ethereum/account/pages/bridge_estimate.dart';
+import 'package:on_chain_wallet/future/wallet/network/ethereum/account/pages/receive_bridge.dart';
 import 'package:on_chain_wallet/future/wallet/transaction/core/controller.dart';
 import 'package:on_chain_wallet/future/widgets/custom_widgets.dart';
 import 'package:on_chain_wallet/future/state_managment/extension/extension.dart';
@@ -105,6 +107,28 @@ class _TokenDetailsView<T extends TokenCore> extends StatelessWidget {
   final ChainAccount address;
   final TOKENTRANSFERBUILDER<T> transferBuilder;
 
+  BridgeAsset? get bridge {
+    final owner = address;
+    final asset = token;
+    if (owner is ISolanaAddress && asset is SolanaSPLToken) {
+      final network = owner.network;
+      return BridgeAsset.match(
+          chain: network.coinParam.type.identifier,
+          builtInMainnet: network.value == 33 && network.coinParam.mainnet,
+          contract: asset.mint.address,
+          symbol: asset.token.symbol,
+          decimals: asset.token.decimal);
+    }
+    if (owner is! IEthereumAddress || asset is! ETHERC20Token) return null;
+    final network = owner.network.coinParam;
+    return BridgeAsset.match(
+        chain: network.id,
+        builtInMainnet: network.defaultNetwork && network.mainnet,
+        contract: asset.contractAddress.address,
+        symbol: asset.token.symbol,
+        decimals: asset.token.decimal);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -146,7 +170,14 @@ class _TokenDetailsView<T extends TokenCore> extends StatelessWidget {
               child: const Icon(Icons.download),
             )
           ],
-        )
+        ),
+        if (bridge case final asset?)
+          ReceiveBridgeView(
+            key: ValueKey((address.address, asset)),
+            asset: asset,
+            recipient: address.address,
+            openMarket: (source) => context.appContext.platformUtls.lunchUri(asset.reviewUrl(source)),
+          ),
       ],
     );
   }
