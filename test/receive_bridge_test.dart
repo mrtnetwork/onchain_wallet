@@ -66,12 +66,13 @@ void main() {
     expect(match(chain: '1'), isNull);
     expect(match(mainnet: false), isNull);
     expect(match(decimals: 18), isNull);
-    expect(match(contract: '0xc7198437980c041c805a1edcba50c1ce5db95118'),
-        isNull); // USDT.e
+    expect(
+        match(contract: '0xc7198437980c041c805a1edcba50c1ce5db95118'), isNull); // USDT.e
     expect(BridgeAsset.values.map((token) => token.reviewUrl), [
       'https://www.bitpont.com/bridge/solana/usdc/avalanche/usdt/#bridgeTicket',
       'https://www.bitpont.com/bridge/solana/usdc/ethereum/usdt/#bridgeTicket',
       'https://www.bitpont.com/bridge/solana/usdc/ethereum/pyusd/#bridgeTicket',
+      'https://www.bitpont.com/bridge/evm-56/usdc/solana/usdc/#bridgeTicket',
     ]);
     for (final token in BridgeAsset.values) {
       expect(
@@ -113,8 +114,7 @@ void main() {
     expect(formatMinimum(quotes.last.minimum), '99.123456');
   });
 
-  testWidgets(
-      'No automatic request or launch. Estimates expire and refresh fails closed',
+  testWidgets('No automatic request or launch. Estimates expire and refresh fails closed',
       (tester) async {
     int requests = 0, opens = 0;
     await tester.pumpWidget(MaterialApp(
@@ -185,8 +185,7 @@ void main() {
     await expectLater(fetchMinimums(client, asset, usdc: 101), throwsArgumentError);
   });
 
-  test('Skip malformed or conflicting fees without dropping the other offers',
-      () async {
+  test('Skip malformed or conflicting fees without dropping the other offers', () async {
     final client = MockClient((r) async {
       final result = jsonDecode(response(r).body);
       result['routes'] = [
@@ -298,5 +297,128 @@ void main() {
     expect(find.text('Compare 500 USDC'), findsOneWidget);
     expect(find.text('Relay'), findsNothing);
     expect(find.text('deBridge'), findsNothing);
+  });
+
+  test('Solana USDC requires mainnet, the case-sensitive mint and six decimals', () {
+    const mint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+    BridgeAsset? match(
+            {String chain = 'solana:mainnet',
+            String address = mint,
+            int decimals = 6,
+            String symbol = 'USDC',
+            bool builtIn = true}) =>
+        BridgeAsset.match(
+            chain: chain,
+            builtInMainnet: builtIn,
+            contract: address,
+            symbol: symbol,
+            decimals: decimals);
+    expect(match(), BridgeAsset.solanaUsdc);
+    expect(match(chain: 'solana:devnet'), isNull);
+    expect(match(chain: 'solana:testnet'), isNull);
+    expect(match(address: mint.toLowerCase()), isNull);
+    expect(match(address: 'So11111111111111111111111111111111111111112'), isNull);
+    expect(match(symbol: 'USDC.e'), isNull);
+    expect(match(decimals: 18), isNull);
+    expect(match(builtIn: false), isNull);
+  });
+
+  test('BNB Smart Chain samples preserve 18 decimals and verify the included fee',
+      () async {
+    const receive = BridgeAsset.solanaUsdc;
+    for (final pair in const {
+      500: '2000000000000000000',
+      1000: '4000000000000000000',
+      2500: '10000000000000000000'
+    }.entries) {
+      final client = MockClient((request) async {
+        final echo = jsonDecode(request.body);
+        expect(echo, {
+          'inputToken': {
+            'address': '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d',
+            'chainId': 'evm:56',
+            'symbol': 'USDC',
+            'decimals': 18,
+            'isNative': false
+          },
+          'outputToken': {
+            'address': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+            'chainId': 'solana:mainnet',
+            'symbol': 'USDC',
+            'decimals': 6,
+            'isNative': false
+          },
+          'amount': '${pair.key}000000000000000000',
+          'slippageBps': 50
+        });
+        echo['inputToken']['isVerified'] = true;
+        echo['outputToken']['isVerified'] = true;
+        final correct = route('debridge', '99000000');
+        correct['affiliateFee']['chainId'] = 'evm:56';
+        correct['affiliateFee']['expectedBaseUnits'] = pair.value;
+        final wrongUnits = route('debridge', '99100000');
+        wrongUnits['affiliateFee']['chainId'] = 'evm:56';
+        final wrongChain = route('debridge', '99200000');
+        wrongChain['affiliateFee']['expectedBaseUnits'] = pair.value;
+        return http.Response(
+            jsonEncode({
+              'request': echo,
+              'routes': [wrongChain, wrongUnits, correct]
+            }),
+            200);
+      });
+      final quotes = await fetchMinimums(client, receive, usdc: pair.key);
+      expect(quotes.single.minimum, 99000000);
+      expect(quotes.single.includedFee, pair.key * 4000);
+    }
+  });
+
+  test('Reject a mislabeled BNB source even if the destination matches', () async {
+    final client = MockClient((request) async {
+      final echo = jsonDecode(request.body);
+      echo['inputToken']['isVerified'] = true;
+      echo['inputToken']['decimals'] = 6;
+      echo['outputToken']['isVerified'] = true;
+      return http.Response(jsonEncode({'request': echo, 'routes': []}), 200);
+    });
+    await expectLater(
+        fetchMinimums(client, BridgeAsset.solanaUsdc, usdc: 500), throwsFormatException);
+  });
+
+  testWidgets('Solana recipients get an opt-in BNB comparison and a local address',
+      (tester) async {
+    int calls = 0;
+    int opened = 0;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: ReceiveBridgeView(
+                    asset: BridgeAsset.solanaUsdc,
+                    recipient: 'wallet-only',
+                    openMarket: () => opened++,
+                    createClient: () => MockClient((request) async {
+                          calls++;
+                          expect(request.body, isNot(contains('wallet-only')));
+                          expect(jsonDecode(request.body)['amount'],
+                              '1000000000000000000000');
+                          return response(request);
+                        }))))));
+    await tester.tap(find.text('Receive from BNB Smart Chain'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Binance-Peg USDC'), findsOneWidget);
+    expect(find.text('wallet-only'), findsOneWidget);
+    expect(calls, 0);
+    await tester.tap(find.text('1000'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Compare 1000 USDC'));
+    await tester.tap(find.text('Compare 1000 USDC'));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(find.text('Relay'), findsOneWidget);
+    expect(find.text('deBridge'), findsNothing);
+    expect(opened, 0);
+    await tester.ensureVisible(find.text('Review routes on Bitpont'));
+    await tester.tap(find.text('Review routes on Bitpont'));
+    expect(opened, 1);
   });
 }

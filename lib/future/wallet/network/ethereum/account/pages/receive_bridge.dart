@@ -27,14 +27,14 @@ class ReceiveBridgeView extends StatefulWidget {
 class _ReceiveBridgeViewState extends State<ReceiveBridgeView> {
   http.Client? _client;
   Timer? _expiry;
-  int _usdc = bridgeExamples.first;
+  late int _usdc = widget.asset.examples.first;
 
   @override
   void didUpdateWidget(ReceiveBridgeView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.asset != widget.asset || oldWidget.recipient != widget.recipient) {
       _clear();
-      _usdc = bridgeExamples.first;
+      _usdc = widget.asset.examples.first;
     }
   }
 
@@ -68,8 +68,7 @@ class _ReceiveBridgeViewState extends State<ReceiveBridgeView> {
       if (!mounted || client != _client) return;
       _quotes = results;
       if (results.isNotEmpty) {
-        final firstExpiry =
-            results.map((q) => q.expires).reduce((a, b) => a < b ? a : b);
+        final firstExpiry = results.map((q) => q.expires).reduce((a, b) => a < b ? a : b);
         _expiry = Timer(
             Duration(milliseconds: firstExpiry - DateTime.now().millisecondsSinceEpoch),
             () {
@@ -103,14 +102,17 @@ class _ReceiveBridgeViewState extends State<ReceiveBridgeView> {
     final asset = widget.asset;
     final quotes = _quotes;
     return ExpansionTile(
-      title: Text('bridge_sol_usdc'.tr),
+      title: Text((asset.fromBnb ? 'bridge_bnb_usdc' : 'bridge_sol_usdc').tr),
       onExpansionChanged: (open) {
         if (!open) setState(_clear);
       },
       childrenPadding: const EdgeInsets.all(12),
       children: [
-        Text('bridge_review'.tr.replaceOne(asset.symbol).replaceTwo(
-            (asset.chain == '1' ? 'bridge_ethereum' : 'bridge_avalanche').tr)),
+        if (asset.fromBnb)
+          Text('bridge_bnb_review'.tr)
+        else
+          Text('bridge_review'.tr.replaceOne(asset.symbol).replaceTwo(
+              (asset.chain == '1' ? 'bridge_ethereum' : 'bridge_avalanche').tr)),
         const SizedBox(height: 8),
         SelectableText(widget.recipient, style: Theme.of(context).textTheme.titleSmall),
         if (!kIsWeb) ...[
@@ -120,7 +122,7 @@ class _ReceiveBridgeViewState extends State<ReceiveBridgeView> {
             alignment: WrapAlignment.center,
             spacing: 6,
             children: [
-              for (final size in bridgeExamples)
+              for (final size in asset.examples)
                 ChoiceChip(
                   showCheckmark: false,
                   label: Text(size.toString()),
@@ -152,15 +154,15 @@ class _ReceiveBridgeViewState extends State<ReceiveBridgeView> {
               const Divider(),
               Row(children: [
                 Expanded(
-                    child: Text(quote.name,
-                        style: Theme.of(context).textTheme.titleSmall)),
+                    child:
+                        Text(quote.name, style: Theme.of(context).textTheme.titleSmall)),
                 if (quote.etaSeconds != null)
                   Text('bridge_eta'.tr.replaceOne(quote.etaSeconds.toString())),
               ]),
-              _value('bridge_estimate'.tr,
-                  '${formatMinimum(quote.output)} ${asset.symbol}'),
-              _value('bridge_minimum'.tr,
-                  '${formatMinimum(quote.minimum)} ${asset.symbol}'),
+              _value(
+                  'bridge_estimate'.tr, '${formatMinimum(quote.output)} ${asset.symbol}'),
+              _value(
+                  'bridge_minimum'.tr, '${formatMinimum(quote.minimum)} ${asset.symbol}'),
               _value('bridge_gas'.tr, _gas(quote.gasUsd)),
               if (quote.includedFee case final fee?)
                 _value(

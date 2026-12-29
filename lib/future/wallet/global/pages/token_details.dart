@@ -110,6 +110,15 @@ class _TokenDetailsView<T extends TokenCore> extends StatelessWidget {
   BridgeAsset? get bridge {
     final owner = address;
     final asset = token;
+    if (owner is ISolanaAddress && asset is SolanaSPLToken) {
+      final network = owner.network;
+      return BridgeAsset.match(
+          chain: network.coinParam.type.identifier,
+          builtInMainnet: network.value == 33 && network.coinParam.mainnet,
+          contract: asset.mint.address,
+          symbol: asset.token.symbol,
+          decimals: asset.token.decimal);
+    }
     if (owner is! IEthereumAddress || asset is! ETHERC20Token) return null;
     final network = owner.network.coinParam;
     return BridgeAsset.match(

@@ -733,6 +733,9 @@ class Localization {
       "input_the_amout": "Input the transaction amount in the field below",
       "import_token": "Import Token",
       "contract_address": "Contract address",
+      "bridge_bnb_usdc": "Receive from BNB Smart Chain",
+      "bridge_bnb_review":
+          "Bridge Binance-Peg USDC to USDC on Solana mainnet. Copy your Solana wallet address below. Verify it on Bitpont before signing on BNB Smart Chain.",
       "bridge_sol_usdc": "Receive from Solana USDC",
       "bridge_ethereum": "Ethereum mainnet",
       "bridge_avalanche": "Avalanche C-Chain",
