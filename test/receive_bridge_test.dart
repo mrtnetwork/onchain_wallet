@@ -15,7 +15,15 @@ Map<String, dynamic> route(String provider, String minimum) => {
       'minOutAmount': minimum,
       'outAmount': '99900000',
       'executable': false,
-      'appFeeBps': 40,
+      if (provider == 'debridge') ...{
+        'appFeeBps': 40,
+        'affiliateFee': {
+          'bps': 40,
+          'basis': 'source-input',
+          'chainId': 'solana:mainnet',
+          'expectedBaseUnits': '400000',
+        },
+      },
       'expiresAt': DateTime.now().millisecondsSinceEpoch + 30000
     };
 
@@ -58,9 +66,13 @@ void main() {
     expect(match(chain: '1'), isNull);
     expect(match(mainnet: false), isNull);
     expect(match(decimals: 18), isNull);
-    expect(
-        match(contract: '0xc7198437980c041c805a1edcba50c1ce5db95118'), isNull); // USDT.e
-    expect(asset.reviewUrl, 'https://www.bitpont.com/bridge/solana/usdc/avalanche/usdt/');
+    expect(match(contract: '0xc7198437980c041c805a1edcba50c1ce5db95118'),
+        isNull); // USDT.e
+    expect(BridgeAsset.values.map((token) => token.reviewUrl), [
+      'https://www.bitpont.com/bridge/solana/usdc/avalanche/usdt/#bridgeTicket',
+      'https://www.bitpont.com/bridge/solana/usdc/ethereum/usdt/#bridgeTicket',
+      'https://www.bitpont.com/bridge/solana/usdc/ethereum/pyusd/#bridgeTicket',
+    ]);
     for (final token in BridgeAsset.values) {
       expect(
           BridgeAsset.match(
@@ -101,7 +113,8 @@ void main() {
     expect(formatMinimum(quotes.last.minimum), '99.123456');
   });
 
-  testWidgets('No automatic request or launch. Estimates expire and refresh fails closed',
+  testWidgets(
+      'No automatic request or launch. Estimates expire and refresh fails closed',
       (tester) async {
     int requests = 0, opens = 0;
     await tester.pumpWidget(MaterialApp(
@@ -165,5 +178,125 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('99.500000'), findsNothing);
     expect(find.text('Compare 100 USDC'), findsOneWidget);
+  });
+
+  test('Reject an unoffered size before contacting the service', () async {
+    final client = MockClient((_) async => fail('unexpected request'));
+    await expectLater(fetchMinimums(client, asset, usdc: 101), throwsArgumentError);
+  });
+
+  test('Skip malformed or conflicting fees without dropping the other offers',
+      () async {
+    final client = MockClient((r) async {
+      final result = jsonDecode(response(r).body);
+      result['routes'] = [
+        route('debridge', '99000000')..['affiliateFee']['expectedBaseUnits'] = '400001',
+        route('debridge', '99000000')..['affiliateFee']['chainId'] = 'evm:1',
+        route('debridge', '99000000')..remove('affiliateFee'),
+        route('debridge', '99000000')..['affiliateFee']['bps'] = 41,
+        route('debridge', '99000000')..['affiliateFee']['basis'] = 'output',
+        route('mayan', '99000000')..['minOutAmount'] = 99000000,
+        route('relay', '99000000')..['sourceGasUsd'] = 'NaN',
+      ];
+      return http.Response(jsonEncode(result), 200);
+    });
+    final quotes = await fetchMinimums(client, asset);
+    expect(quotes.map((q) => q.name), ['Relay']);
+  });
+
+  test('Reject a response for a previous sample size', () async {
+    final client = MockClient((r) async {
+      final result = jsonDecode(response(r).body);
+      result['request']['amount'] = '100000000';
+      return http.Response(jsonEncode(result), 200);
+    });
+    await expectLater(fetchMinimums(client, asset, usdc: 2500), throwsFormatException);
+  });
+
+  testWidgets('Each public amount is opt-in. Show output and minimum separately',
+      (tester) async {
+    final sent = <String>[];
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: ReceiveBridgeView(
+                    asset: BridgeAsset.ethereumPyusd,
+                    recipient: 'sample',
+                    openMarket: () => fail('unexpected open'),
+                    createClient: () => MockClient((r) async {
+                          sent.add(jsonDecode(r.body)['amount']);
+                          final result = jsonDecode(response(r).body);
+                          result['routes'] = [
+                            route('mayan', '2484328595')
+                              ..['outAmount'] = '2496812658'
+                              ..['etaSeconds'] = 6
+                              ..['sourceGasUsd'] = '0.1333',
+                            route('debridge', '2484514611')
+                              ..['outAmount'] = '2484514611'
+                              ..['etaSeconds'] = 21
+                              ..['affiliateFee']['expectedBaseUnits'] = '10000000',
+                            route('relay', '2400000000')
+                              ..['outAmount'] = '2470000000'
+                              ..['etaSeconds'] = -1
+                              ..['sourceGasUsd'] = '0.00029',
+                          ];
+                          return http.Response(jsonEncode(result), 200);
+                        }))))));
+    await tester.tap(find.text('Receive from Solana USDC'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2500'));
+    await tester.pumpAndSettle();
+    expect(sent, isEmpty);
+    await tester.tap(find.text('Compare 2500 USDC'));
+    await tester.pumpAndSettle();
+    expect(sent, ['2500000000']);
+    expect(find.text('2496.812658 PYUSD'), findsOneWidget);
+    expect(find.text('2484.328595 PYUSD'), findsOneWidget);
+    expect(find.text('About 6 s'), findsOneWidget);
+    expect(find.text('About 21 s'), findsOneWidget);
+    expect(find.text('10.00 USDC'), findsOneWidget);
+    expect(find.text('0.13 USD'), findsOneWidget);
+    expect(find.text('< 0.01 USD'), findsOneWidget);
+    expect(find.text('Unknown'), findsOneWidget);
+    expect(find.text('About -1 s'), findsNothing);
+    expect(tester.getTopLeft(find.text('deBridge')).dy,
+        lessThan(tester.getTopLeft(find.text('Mayan')).dy));
+    await tester.tap(find.text('5000'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mayan'), findsNothing);
+    expect(find.text('Compare 5000 USDC'), findsOneWidget);
+    expect(sent, hasLength(1));
+  });
+
+  testWidgets(
+      'Changing the sample discards an earlier response without requesting another',
+      (tester) async {
+    final pending = Completer<http.Response>();
+    late http.Request request;
+    int calls = 0;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: ReceiveBridgeView(
+                    asset: asset,
+                    recipient: 'sample',
+                    openMarket: () => fail('unexpected launch'),
+                    createClient: () => MockClient((r) {
+                          calls++;
+                          request = r;
+                          return pending.future;
+                        }))))));
+    await tester.tap(find.text('Receive from Solana USDC'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Compare 100 USDC'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('500'));
+    await tester.pumpAndSettle();
+    pending.complete(response(request));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(find.text('Compare 500 USDC'), findsOneWidget);
+    expect(find.text('Relay'), findsNothing);
+    expect(find.text('deBridge'), findsNothing);
   });
 }

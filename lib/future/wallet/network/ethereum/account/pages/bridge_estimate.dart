@@ -18,7 +18,7 @@ enum BridgeAsset {
   final String contract;
 
   String get reviewUrl =>
-      'https://www.bitpont.com/bridge/solana/usdc/$slug/${symbol.toLowerCase()}/';
+      'https://www.bitpont.com/bridge/solana/usdc/$slug/${symbol.toLowerCase()}/#bridgeTicket';
 
   static BridgeAsset? match(
       {required String chain,
@@ -58,34 +58,60 @@ const _names = {
   'near-intents': 'NEAR Intents',
   'layerswap': 'Layerswap'
 };
-typedef BridgeEstimate = ({String name, int minimum, int expires});
+const bridgeExamples = [100, 500, 2500, 5000];
+
+typedef BridgeEstimate = ({
+  String name,
+  int output,
+  int minimum,
+  int? etaSeconds,
+  double? gasUsd,
+  int? includedFee,
+  int expires,
+});
 
 String formatMinimum(int amount) =>
     '${amount ~/ 1000000}.${(amount % 1000000).toString().padLeft(6, '0')}';
+
+int? _units(dynamic value) =>
+    value is String && RegExp(r'^[1-9][0-9]{0,9}$').hasMatch(value)
+        ? int.tryParse(value)
+        : null;
+
+double? _gasUsd(dynamic value) {
+  if (value is! String || !RegExp(r'^[0-9]{1,6}(\.[0-9]{1,18})?$').hasMatch(value)) {
+    return null;
+  }
+  return double.tryParse(value);
+}
 
 bool _matches(dynamic token, Map<String, Object> expected) =>
     token is Map &&
     token['isVerified'] == true &&
     expected.entries.every((e) => token[e.key] == e.value);
 
-// A fixed public example. Never include a wallet, balance or transaction.
-Future<List<BridgeEstimate>> fetchMinimums(http.Client client, BridgeAsset asset) async {
-  final request = http.Request('POST', Uri.https('www.bitpont.com', '/api/bridge/quote'))
-    ..followRedirects = false
-    ..headers['Content-Type'] = 'application/json'
-    ..body = jsonEncode({
-      'inputToken': _usdc,
-      'outputToken': asset.destination,
-      'amount': '100000000',
-      'slippageBps': 50
-    });
+// Use public sample sizes only. No account data or transaction.
+Future<List<BridgeEstimate>> fetchMinimums(http.Client client, BridgeAsset asset,
+    {int usdc = 100}) async {
+  if (!bridgeExamples.contains(usdc)) throw ArgumentError.value(usdc, 'usdc');
+  final amount = (usdc * 1000000).toString();
+  final request =
+      http.Request('POST', Uri.https('www.bitpont.com', '/api/bridge/quote'))
+        ..followRedirects = false
+        ..headers['Content-Type'] = 'application/json'
+        ..body = jsonEncode({
+          'inputToken': _usdc,
+          'outputToken': asset.destination,
+          'amount': amount,
+          'slippageBps': 50
+        });
   final response = await client.send(request);
   if (response.statusCode != 200) throw const FormatException();
   final result = jsonDecode(await response.stream.bytesToString());
   final echo = result['request'];
   if (!_matches(echo['inputToken'], _usdc) ||
       !_matches(echo['outputToken'], asset.destination) ||
-      echo['amount'] != '100000000' ||
+      echo['amount'] != amount ||
       echo['slippageBps'] != 50) {
     throw const FormatException();
   }
@@ -99,21 +125,46 @@ Future<List<BridgeEstimate>> fetchMinimums(http.Client client, BridgeAsset asset
     }
     final name = _names[route['provider']];
     final expires = route['expiresAt'];
-    final minimum = int.tryParse('${route['minOutAmount']}', radix: 10);
-    final output = int.tryParse('${route['outAmount']}', radix: 10);
+    final minimum = _units(route['minOutAmount']);
+    final output = _units(route['outAmount']);
     if (name == null ||
         expires is! int ||
         expires <= now + 5000 ||
         expires > now + 300000 ||
         minimum == null ||
         output == null ||
-        minimum <= 0 ||
         minimum > output ||
-        output > 110000000) {
+        output > usdc * 1100000) {
       continue;
     }
-    if (name == 'deBridge' && route['appFeeBps'] != 40) continue;
-    estimates.add((name: name, minimum: minimum, expires: expires));
+    int? includedFee;
+    if (route['provider'] == 'debridge') {
+      final fee = route['affiliateFee'];
+      // Only label an included charge when both fee fields match the sample.
+      if (route['appFeeBps'] != 40 ||
+          fee is! Map ||
+          fee['basis'] != 'source-input' ||
+          fee['chainId'] != _usdc['chainId'] ||
+          fee['bps'] != 40 ||
+          _units(fee['expectedBaseUnits']) != usdc * 4000) {
+        continue;
+      }
+      includedFee = usdc * 4000;
+    }
+    final eta = route['etaSeconds'];
+    estimates.add((
+      name: name,
+      output: output,
+      minimum: minimum,
+      gasUsd: _gasUsd(route['sourceGasUsd']),
+      includedFee: includedFee,
+      etaSeconds: eta is int && eta > 0 && eta <= 86400 ? eta : null,
+      expires: expires
+    ));
   }
-  return estimates..sort((a, b) => b.minimum.compareTo(a.minimum));
+  return estimates
+    ..sort((a, b) {
+      final byMinimum = b.minimum.compareTo(a.minimum);
+      return byMinimum != 0 ? byMinimum : b.output.compareTo(a.output);
+    });
 }

@@ -27,6 +27,17 @@ class ReceiveBridgeView extends StatefulWidget {
 class _ReceiveBridgeViewState extends State<ReceiveBridgeView> {
   http.Client? _client;
   Timer? _expiry;
+  int _usdc = bridgeExamples.first;
+
+  @override
+  void didUpdateWidget(ReceiveBridgeView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.asset != widget.asset || oldWidget.recipient != widget.recipient) {
+      _clear();
+      _usdc = bridgeExamples.first;
+    }
+  }
+
   List<BridgeEstimate>? _quotes;
   bool _expired = false;
 
@@ -52,12 +63,13 @@ class _ReceiveBridgeViewState extends State<ReceiveBridgeView> {
       _client = client;
     });
     try {
-      final results =
-          await fetchMinimums(client, widget.asset).timeout(const Duration(seconds: 15));
+      final results = await fetchMinimums(client, widget.asset, usdc: _usdc)
+          .timeout(const Duration(seconds: 15));
       if (!mounted || client != _client) return;
       _quotes = results;
       if (results.isNotEmpty) {
-        final firstExpiry = results.map((q) => q.expires).reduce((a, b) => a < b ? a : b);
+        final firstExpiry =
+            results.map((q) => q.expires).reduce((a, b) => a < b ? a : b);
         _expiry = Timer(
             Duration(milliseconds: firstExpiry - DateTime.now().millisecondsSinceEpoch),
             () {
@@ -73,6 +85,17 @@ class _ReceiveBridgeViewState extends State<ReceiveBridgeView> {
       client.close();
       if (mounted && client == _client) setState(() => _client = null);
     }
+  }
+
+  Widget _value(String label, String value) => Row(children: [
+        Expanded(child: Text(label)),
+        Expanded(flex: 2, child: Text(value, textAlign: TextAlign.end)),
+      ]);
+
+  String _gas(double? usd) {
+    if (usd == null) return 'bridge_unknown'.tr;
+    if (usd > 0 && usd < 0.01) return '< 0.01 USD';
+    return '${usd.toStringAsFixed(2)} USD';
   }
 
   @override
@@ -93,30 +116,56 @@ class _ReceiveBridgeViewState extends State<ReceiveBridgeView> {
         if (!kIsWeb) ...[
           const SizedBox(height: 8),
           Text('bridge_example'.tr),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 6,
+            children: [
+              for (final size in bridgeExamples)
+                ChoiceChip(
+                  showCheckmark: false,
+                  label: Text(size.toString()),
+                  selected: size == _usdc,
+                  onSelected: (selected) {
+                    if (!selected) return;
+                    setState(() {
+                      _clear();
+                      _usdc = size;
+                    });
+                  },
+                ),
+            ],
+          ),
           const SizedBox(height: 4),
           OutlinedButton(
             onPressed: _client == null ? _compare : null,
-            child: Text((_client == null ? 'bridge_check' : 'bridge_checking').tr),
+            child: Text(_client == null
+                ? 'bridge_check'.tr.replaceOne(_usdc.toString())
+                : 'bridge_checking'.tr),
           ),
           if (_expired) Text('bridge_expired'.tr),
           if (quotes != null && quotes.isEmpty) Text('bridge_unavailable'.tr),
           if (quotes != null && quotes.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text('bridge_minimum'.tr, style: Theme.of(context).textTheme.labelLarge),
-            const Divider(),
-            for (final quote in quotes)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Row(children: [
-                  Expanded(child: Text(quote.name)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                      flex: 2,
-                      child: Text('${formatMinimum(quote.minimum)} ${asset.symbol}',
-                          textAlign: TextAlign.end,
-                          style: Theme.of(context).textTheme.titleSmall)),
-                ]),
-              ),
+            Text('bridge_sort'.tr.replaceOne(_usdc.toString()),
+                style: Theme.of(context).textTheme.labelLarge),
+            for (final quote in quotes) ...[
+              const Divider(),
+              Row(children: [
+                Expanded(
+                    child: Text(quote.name,
+                        style: Theme.of(context).textTheme.titleSmall)),
+                if (quote.etaSeconds != null)
+                  Text('bridge_eta'.tr.replaceOne(quote.etaSeconds.toString())),
+              ]),
+              _value('bridge_estimate'.tr,
+                  '${formatMinimum(quote.output)} ${asset.symbol}'),
+              _value('bridge_minimum'.tr,
+                  '${formatMinimum(quote.minimum)} ${asset.symbol}'),
+              _value('bridge_gas'.tr, _gas(quote.gasUsd)),
+              if (quote.includedFee case final fee?)
+                _value(
+                    'bridge_included'.tr, '${(fee / 1000000).toStringAsFixed(2)} USDC'),
+            ],
             const Divider(),
           ],
         ],
